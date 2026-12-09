@@ -244,8 +244,11 @@ NUTRITION_MODEL = os.getenv(
 )
 
 
-MAX_UPLOAD_IMAGES = int(
-    os.getenv("MAX_UPLOAD_IMAGES", "5")
+# Kontrak analisis multi-foto menyediakan tepat tiga slot foto.
+# Environment boleh memperketat batasnya, tetapi tidak boleh menaikkannya.
+MAX_UPLOAD_IMAGES = min(
+    3,
+    max(1, int(os.getenv("MAX_UPLOAD_IMAGES", "3"))),
 )
 
 MAX_IMAGE_SIZE_MB = int(

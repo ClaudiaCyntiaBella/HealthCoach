@@ -1,16 +1,19 @@
-import * as SecureStore from 'expo-secure-store';
+import {
+  ACCESS_TOKEN_KEY,
+  REFRESH_TOKEN_KEY,
+  deleteItemAsync,
+  getItemAsync,
+} from './tokenStorage';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 
 async function clearLocalTokens() {
-  await SecureStore.deleteItemAsync('hc_access_token');
-  await SecureStore.deleteItemAsync('hc_refresh_token');
+  await deleteItemAsync(ACCESS_TOKEN_KEY);
+  await deleteItemAsync(REFRESH_TOKEN_KEY);
 }
 
 export async function logoutUser() {
-  const refresh = await SecureStore.getItemAsync(
-    'hc_refresh_token'
-  );
+  const refresh = await getItemAsync(REFRESH_TOKEN_KEY);
 
   if (!refresh) {
     await clearLocalTokens();
@@ -46,6 +49,16 @@ export async function logoutUser() {
     result = await response.json();
   } catch {
     throw new Error('Respons logout tidak dapat dibaca.');
+  }
+
+  // Refresh yang kedaluwarsa, sudah di-blacklist, atau tidak valid tidak dapat
+  // dinonaktifkan lagi di server. Bersihkan sesi lokal agar pengguna tetap bisa logout.
+  if (response.status === 400 || response.status === 401) {
+    await clearLocalTokens();
+    return {
+      success: true,
+      message: 'Sesi lokal berhasil diakhiri.',
+    };
   }
 
   if (!response.ok || result.success === false) {

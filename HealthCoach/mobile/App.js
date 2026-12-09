@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   SafeAreaView,
   StyleSheet,
@@ -13,11 +13,42 @@ import HistoryScreen from './screens/HistoryScreen';
 import HealthProfileScreen from './screens/HealthProfileScreen';
 import HealthProfileOverviewScreen from './screens/HealthProfileOverviewScreen';
 import BottomNavigation from './components/BottomNavigation';
+import { restoreSession as restorePersistedSession } from './services/tokenManager';
 
 const MAIN_TABS = ['home', 'analysis', 'history', 'profile'];
 
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState('login');
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const initializeSession = async () => {
+      try {
+        const hasValidSession = await restorePersistedSession();
+
+        if (isMounted) {
+          setCurrentScreen(hasValidSession ? 'home' : 'login');
+        }
+      } catch {
+        // Jangan menghapus token pada kegagalan jaringan atau storage sementara.
+        if (isMounted) {
+          setCurrentScreen('login');
+        }
+      } finally {
+        if (isMounted) {
+          setIsRestoringSession(false);
+        }
+      }
+    };
+
+    initializeSession();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const isMainTab = MAIN_TABS.includes(currentScreen);
 
@@ -87,6 +118,10 @@ export default function App() {
         );
     }
   };
+
+  if (isRestoringSession) {
+    return <View style={styles.container} />;
+  }
 
   return (
     <View style={styles.container}>

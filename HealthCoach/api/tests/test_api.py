@@ -4,19 +4,23 @@ from api.services.gemini import FoodIdentification
 from api.services.estimation import NutritionEstimation
 
 from io import BytesIO
+from datetime import timedelta
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from api.exceptions import (
     GeminiAuthenticationError,
     GeminiQuotaError,
     GeminiResponseError,
 )
+from api.services.gemini import MultiPhotoValidation
 
 
 def make_image(name="food.jpg", image_format="JPEG", size=(20, 20)):
@@ -47,11 +51,34 @@ class HealthEndpointTests(SimpleTestCase):
         self.assertEqual(response.json()["status"], "ok")
 
 
-class FoodAnalysisEndpointTests(SimpleTestCase):
+def valid_photo_validation():
+    return MultiPhotoValidation(
+        status="VALID",
+        message="Semua foto valid dan menunjukkan satu makanan atau porsi yang sama.",
+        slots=[],
+        invalid_slots=[],
+        notes="",
+    )
+
+
+class FoodAnalysisEndpointTests(TestCase):
     """Pengujian request, response, dan error endpoint analisis."""
 
     def setUp(self):
         self.client = APIClient()
+        self.user = get_user_model().objects.create_user(
+            username="analysis_api_user",
+            email="analysis_api@example.com",
+            password="PasswordUji!2026",
+        )
+        token = RefreshToken.for_user(self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
+        validation_patcher = patch(
+            "api.services.pipeline.validate_image_set",
+            return_value=valid_photo_validation(),
+        )
+        validation_patcher.start()
+        self.addCleanup(validation_patcher.stop)
 
 
     @patch("api.services.pipeline.generate_recommendation")
@@ -405,8 +432,7 @@ class FoodAnalysisEndpointTests(SimpleTestCase):
             "VALIDATION_ERROR",
         )
 
-    @override_settings(MAX_UPLOAD_IMAGES=2)
-    def test_rejects_too_many_images(self):
+    def test_rejects_four_images_with_validation_error(self):
         response = self.client.post(
             reverse("api:analyze"),
             data={
@@ -414,6 +440,7 @@ class FoodAnalysisEndpointTests(SimpleTestCase):
                     make_image("one.jpg"),
                     make_image("two.jpg"),
                     make_image("three.jpg"),
+                    make_image("four.jpg"),
                 ]
             },
             format="multipart",
@@ -427,6 +454,30 @@ class FoodAnalysisEndpointTests(SimpleTestCase):
             body["error"]["code"],
             "VALIDATION_ERROR",
         )
+        self.assertIn("Maksimal 3 foto", str(body["error"]["details"]))
+
+    @patch("api.views.analyze_food_images")
+    def test_accepts_three_images_for_authenticated_user(self, analyze_mock):
+        analyze_mock.return_value = {
+            "identification": {"identification_status": "UNKNOWN"},
+        }
+
+        response = self.client.post(
+            reverse("api:analyze"),
+            data={
+                "images": [
+                    make_image("top.jpg"),
+                    make_image("side.jpg"),
+                    make_image("detail.jpg"),
+                ]
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["meta"]["images_received"], 3)
+        analyze_mock.assert_called_once()
+
 
     # ==========================================================
     # 2. PENANGANAN ERROR GEMINI MELALUI API
@@ -802,3 +853,84 @@ class FoodAnalysisEndpointTests(SimpleTestCase):
             "Traceback",
             body["error"]["message"],
         )
+
+
+class FoodAnalysisAuthenticationTests(TestCase):
+    """Endpoint analisis wajib dilindungi JWT sebelum pipeline dijalankan."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.url = reverse("api:analyze")
+        self.user = get_user_model().objects.create_user(
+            username="analysis_auth_user",
+            email="analysis_auth@example.com",
+            password="PasswordUji!2026",
+        )
+
+    def test_analysis_without_token_is_rejected(self):
+        response = self.client.post(
+            self.url,
+            data={"images": [make_image()]},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_analysis_with_invalid_token_is_rejected(self):
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer token_tidak_valid")
+
+        response = self.client.post(
+            self.url,
+            data={"images": [make_image()]},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_analysis_with_expired_token_is_rejected(self):
+        expired_token = AccessToken.for_user(self.user)
+        expired_token.set_exp(lifetime=timedelta(seconds=-10))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {expired_token}")
+
+        response = self.client.post(
+            self.url,
+            data={"images": [make_image()]},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    @patch("api.views.analyze_food_images")
+    def test_analysis_with_valid_token_reaches_pipeline(self, analyze_mock):
+        token = RefreshToken.for_user(self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
+        analyze_mock.return_value = {
+            "identification": {"identification_status": "UNKNOWN"},
+        }
+
+        response = self.client.post(
+            self.url,
+            data={"images": [make_image()]},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        analyze_mock.assert_called_once()
+
+    def test_logged_out_refresh_cannot_create_new_analysis_session(self):
+        refresh = RefreshToken.for_user(self.user)
+        refresh.blacklist()
+
+        refresh_response = self.client.post(
+            reverse("api:refresh"),
+            {"refresh": str(refresh)},
+            format="json",
+        )
+        self.assertEqual(refresh_response.status_code, 401)
+
+        response = self.client.post(
+            self.url,
+            data={"images": [make_image()]},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 401)

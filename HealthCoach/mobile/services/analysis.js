@@ -1,12 +1,85 @@
 import { authenticatedFetch } from './tokenManager';
 import { File } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
+import { Platform } from 'react-native';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 
-const MAX_PHOTOS = 5;
+const MAX_PHOTOS = 3;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 20 * 1024 * 1024;
+
+const MIME_TYPES = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+const EXTENSIONS_BY_MIME_TYPE = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+function getExtension(photo) {
+  const sourceName = photo.fileName || photo.file?.name || photo.uri || '';
+  const extension = sourceName.split('?')[0].split('.').pop().toLowerCase();
+
+  if (MIME_TYPES[extension]) {
+    return extension;
+  }
+
+  const mimeType = (photo.mimeType || photo.file?.type || '').toLowerCase();
+  return EXTENSIONS_BY_MIME_TYPE[mimeType] || '';
+}
+
+function getWebFile(photo, index) {
+  const file = photo.file;
+
+  if (!file || typeof file.size !== 'number') {
+    throw new Error(`Foto ${index + 1} tidak dapat dibaca oleh browser.`);
+  }
+
+  return file;
+}
+
+function preparePhoto(photo, index) {
+  const extension = getExtension(photo);
+  const type = MIME_TYPES[extension];
+
+  if (!type) {
+    throw new Error('Format foto harus JPG, JPEG, PNG, atau WEBP.');
+  }
+
+  // Di Web, expo-image-picker menyediakan objek File browser pada asset.file.
+  // expo-file-system tidak mendukung File berbasis URI di Web.
+  const file = Platform.OS === 'web'
+    ? getWebFile(photo, index)
+    : new File(photo.uri);
+
+  if (Platform.OS !== 'web' && !file.exists) {
+    throw new Error(`Foto ${index + 1} tidak ditemukan di perangkat.`);
+  }
+
+  const size = file.size;
+
+  if (typeof size !== 'number' || !Number.isFinite(size)) {
+    throw new Error(`Ukuran foto ${index + 1} tidak dapat diverifikasi.`);
+  }
+
+  if (size > MAX_IMAGE_SIZE) {
+    throw new Error(`Foto ${index + 1} melebihi batas 5 MB.`);
+  }
+
+  return {
+    extension,
+    file,
+    size,
+    name: `healthcoach_${index + 1}.${extension}`,
+  };
+}
 
 export async function analyzeFood(photos) {
   const selected = photos.filter(Boolean);
@@ -16,11 +89,13 @@ export async function analyzeFood(photos) {
   }
 
   if (selected.length > MAX_PHOTOS) {
-    throw new Error('Maksimal lima foto dalam satu analisis.');
+    throw new Error('Maksimal tiga foto dalam satu analisis.');
   }
 
-  const totalSize = selected.reduce(
-    (sum, photo) => sum + (photo.fileSize || 0),
+  const preparedPhotos = selected.map(preparePhoto);
+
+  const totalSize = preparedPhotos.reduce(
+    (sum, photo) => sum + photo.size,
     0
   );
 
@@ -30,41 +105,11 @@ export async function analyzeFood(photos) {
 
   const formData = new FormData();
 
-  selected.forEach((photo, index) => {
-    const originalName = photo.fileName || '';
-    const extension = (
-      originalName.split('.').pop() ||
-      photo.uri.split('?')[0].split('.').pop() ||
-      ''
-    ).toLowerCase();
-
-    const type =
-      extension === 'png' ? 'image/png' :
-      extension === 'webp' ? 'image/webp' :
-      ['jpg', 'jpeg'].includes(extension) ? 'image/jpeg' : null;
-
-    if (!type) {
-      throw new Error('Format foto harus JPG, JPEG, PNG, atau WEBP.');
-    }
-
-    if (photo.fileSize && photo.fileSize > MAX_IMAGE_SIZE) {
-      throw new Error(`Foto ${index + 1} melebihi batas 5 MB.`);
-    }
-
-    const file = new File(photo.uri);
-
-    if (!file.exists) {
-      throw new Error(`Foto ${index + 1} tidak ditemukan di perangkat.`);
-    }
-
-    if (file.size > MAX_IMAGE_SIZE) {
-      throw new Error(`Foto ${index + 1} melebihi batas 5 MB.`);
-    }
-
+  preparedPhotos.forEach((photo) => {
     formData.append(
       'images',
-      file,
-      `healthcoach_${index + 1}.${extension}`
+      photo.file,
+      photo.name
     );
   });
 

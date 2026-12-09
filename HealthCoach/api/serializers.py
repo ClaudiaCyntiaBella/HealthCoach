@@ -12,7 +12,7 @@ class FoodAnalysisUploadSerializer(serializers.Serializer):
     images = serializers.ListField(
         child=serializers.ImageField(allow_empty_file=False, use_url=False),
         allow_empty=False,
-        help_text="Kirim 1-5 foto dengan multipart field bernama images.",
+        help_text="Kirim 1-3 foto dengan multipart field bernama images.",
     )
 
     def validate_images(self, images):

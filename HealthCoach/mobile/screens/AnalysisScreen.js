@@ -76,20 +76,33 @@ export default function AnalysisScreen({ onBack }) {
       if (result.canceled || !result.assets?.length) return;
 
       const asset = result.assets[0];
-      const extension = (asset.fileName || asset.uri)
+      const sourceName = asset.fileName || asset.file?.name || asset.uri || '';
+      const extension = sourceName
         .split('?')[0]
         .split('.')
         .pop()
         .toLowerCase();
 
       const supported = ['jpg', 'jpeg', 'png', 'webp'];
+      const mimeType = (asset.mimeType || asset.file?.type || '').toLowerCase();
+      const supportedMimeTypes = [
+        'image/jpeg',
+        'image/jpg',
+        'image/png',
+        'image/webp',
+      ];
 
-      if (!supported.includes(extension)) {
+      if (
+        !supported.includes(extension) &&
+        !supportedMimeTypes.includes(mimeType)
+      ) {
         setMessage('Gunakan foto JPG, JPEG, PNG, atau WEBP.');
         return;
       }
 
-      if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
+      const fileSize = asset.fileSize ?? asset.file?.size;
+
+      if (fileSize && fileSize > 5 * 1024 * 1024) {
         setMessage('Ukuran foto maksimal 5 MB.');
         return;
       }

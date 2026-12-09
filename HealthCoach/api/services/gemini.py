@@ -208,7 +208,10 @@ def _create_client():
     return genai.Client(
         api_key=settings.GEMINI_API_KEY,
         http_options=types.HttpOptions(
-            timeout=settings.GEMINI_TIMEOUT_SECONDS * 1000
+            timeout=settings.GEMINI_TIMEOUT_SECONDS * 1000,
+            # Koneksi langsung diperlukan karena proxy environment lokal
+            # menolak koneksi HTTPS ke Gemini.
+            client_args={"trust_env": False},
         ),
     )
 

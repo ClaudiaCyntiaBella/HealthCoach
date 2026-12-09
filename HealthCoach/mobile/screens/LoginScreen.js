@@ -19,8 +19,12 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Feather } from '@expo/vector-icons';
-import * as SecureStore from 'expo-secure-store';
 import { postApi } from '../services/api';
+import {
+  ACCESS_TOKEN_KEY,
+  REFRESH_TOKEN_KEY,
+  setItemAsync,
+} from '../services/tokenStorage';
 
 export default function LoginScreen({ onGoToRegister, onLoginSuccess }) {
   const [username, setUsername] = useState('');
@@ -129,8 +133,8 @@ export default function LoginScreen({ onGoToRegister, onLoginSuccess }) {
         );
       }
 
-      await SecureStore.setItemAsync('hc_access_token', access);
-      await SecureStore.setItemAsync('hc_refresh_token', refresh);
+      await setItemAsync(ACCESS_TOKEN_KEY, access);
+      await setItemAsync(REFRESH_TOKEN_KEY, refresh);
 
       setPassword('');
 
@@ -149,11 +153,16 @@ export default function LoginScreen({ onGoToRegister, onLoginSuccess }) {
       const connectionFailed =
         /network request failed|failed to fetch|networkerror/i.test(errorMessage);
 
+      const storageFailed =
+        /sesi tidak dapat (disimpan|dibaca|dihapus)|penyimpanan lokal browser/i.test(errorMessage);
+
       const userMessage = invalidCredentials
         ? 'Username atau password yang dimasukkan tidak sesuai. Silakan periksa kembali.'
         : connectionFailed
           ? 'Tidak dapat terhubung ke HealthCoach. Periksa koneksi internet dan coba lagi.'
-          : 'Login belum berhasil. Silakan coba kembali.';
+          : storageFailed
+            ? 'Login berhasil, tetapi sesi tidak dapat disimpan di browser. Izinkan penyimpanan browser lalu coba lagi.'
+            : 'Login belum berhasil. Silakan coba kembali.';
 
       setFeedback({
         visible: true,

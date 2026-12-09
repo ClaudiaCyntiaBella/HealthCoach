@@ -1,12 +1,18 @@
-import * as SecureStore from 'expo-secure-store';
+import {
+  ACCESS_TOKEN_KEY,
+  REFRESH_TOKEN_KEY,
+  deleteItemAsync,
+  getItemAsync,
+  setItemAsync,
+} from './tokenStorage';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL;
 
 let refreshPromise = null;
 
 export async function clearSession() {
-  await SecureStore.deleteItemAsync('hc_access_token');
-  await SecureStore.deleteItemAsync('hc_refresh_token');
+  await deleteItemAsync(ACCESS_TOKEN_KEY);
+  await deleteItemAsync(REFRESH_TOKEN_KEY);
 }
 
 export async function refreshAccessToken() {
@@ -15,9 +21,7 @@ export async function refreshAccessToken() {
   }
 
   refreshPromise = (async () => {
-    const refresh = await SecureStore.getItemAsync(
-      'hc_refresh_token'
-    );
+    const refresh = await getItemAsync(REFRESH_TOKEN_KEY);
 
     if (!refresh) {
       await clearSession();
@@ -77,10 +81,7 @@ export async function refreshAccessToken() {
       );
     }
 
-    await SecureStore.setItemAsync(
-      'hc_access_token',
-      result.access
-    );
+    await setItemAsync(ACCESS_TOKEN_KEY, result.access);
 
     return result.access;
   })();
@@ -92,14 +93,32 @@ export async function refreshAccessToken() {
   }
 }
 
+export async function restoreSession() {
+  const refresh = await getItemAsync(REFRESH_TOKEN_KEY);
+
+  if (!refresh) {
+    await clearSession();
+    return false;
+  }
+
+  try {
+    await refreshAccessToken();
+    return true;
+  } catch (error) {
+    if (/sesi login telah berakhir/i.test(error?.message || '')) {
+      return false;
+    }
+
+    throw error;
+  }
+}
+
 export async function authenticatedFetch(
   url,
   options = {},
   fetcher = fetch
 ) {
-  let accessToken = await SecureStore.getItemAsync(
-    'hc_access_token'
-  );
+  let accessToken = await getItemAsync(ACCESS_TOKEN_KEY);
 
   if (!accessToken) {
     accessToken = await refreshAccessToken();
@@ -117,9 +136,7 @@ export async function authenticatedFetch(
   let response = await sendRequest(accessToken);
 
   if (response.status === 401) {
-    const currentToken = await SecureStore.getItemAsync(
-      'hc_access_token'
-    );
+    const currentToken = await getItemAsync(ACCESS_TOKEN_KEY);
 
     const newToken =
       currentToken && currentToken !== accessToken

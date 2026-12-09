@@ -104,8 +104,8 @@ class FoodAnalysisHistorySaveTests(TestCase):
         analyze_mock.assert_called_once()
 
     @patch("api.views.analyze_food_images")
-    def test_anonymous_analysis_is_not_saved(self, analyze_mock):
-        """Analisis anonim tetap berjalan, tetapi tidak disimpan."""
+    def test_anonymous_analysis_is_rejected(self, analyze_mock):
+        """Analisis anonim harus ditolak sebelum pipeline dijalankan."""
 
         analyze_mock.return_value = self.analysis_result
 
@@ -117,18 +117,14 @@ class FoodAnalysisHistorySaveTests(TestCase):
 
         body = response.json()
 
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(body["success"])
-
-        self.assertIsNone(
-            body["meta"]["history_id"]
-        )
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(body["success"])
 
         self.assertFalse(
             FoodAnalysisHistory.objects.exists()
         )
 
-        analyze_mock.assert_called_once()
+        analyze_mock.assert_not_called()
 
     @patch(
         "api.views.analyze_food_images",
